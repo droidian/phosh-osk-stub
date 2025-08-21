@@ -1,23 +1,17 @@
 /*
  * Copyright (C) 2018 Purism SPC
  *               2022-2024 The Phosh Developers
+ *               2025 Phosh.mobi e.V.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * Author: Guido Günther <agx@sigxcpu.org>
  */
 
-#define G_LOG_DOMAIN "phosh-osk-stub"
+#define G_LOG_DOMAIN "phosh-osk-stevia"
 
 #include "pos-config.h"
 #include "pos.h"
-
-#include "input-method-unstable-v2-client-protocol.h"
-#include "phoc-device-state-unstable-v1-client-protocol.h"
-#include "virtual-keyboard-unstable-v1-client-protocol.h"
-#include "wlr-data-control-unstable-v1-client-protocol.h"
-#include "wlr-foreign-toplevel-management-unstable-v1-client-protocol.h"
-
 
 #include <gio/gio.h>
 #include <glib-unix.h>
@@ -49,7 +43,7 @@ typedef enum _PosDebugFlags {
   POS_DEBUG_FLAG_DEBUG_SURFACE     = 1 << 2,
 } PosDebugFlags;
 
-typedef struct _PhoshOskStub {
+typedef struct _PhoshOskStevia {
   GObject              parent_instance;
 
   PosInputSurface     *input_surface;
@@ -60,21 +54,12 @@ typedef struct _PhoshOskStub {
   PosActivationFilter *activation_filter;
   PosHwTracker        *hw_tracker;
   PosEmojiDb          *emoji_db;
+  PosSizeManager      *size_manager;
+} PhoshOskStevia;
 
-  struct wl_display                       *display;
-  struct zwlr_foreign_toplevel_manager_v1 *foreign_toplevel_manager;
-  struct zwp_input_method_manager_v2      *input_method_manager;
-  struct zwlr_layer_shell_v1              *layer_shell;
-  struct zphoc_device_state_v1            *phoc_device_state;
-  struct wl_registry                      *registry;
-  struct wl_seat                          *seat;
-  struct zwp_virtual_keyboard_manager_v1  *virtual_keyboard_manager;
-  struct zwlr_data_control_manager_v1     *wlr_data_control_manager;
-} PhoshOskStub;
-
-#define PHOSH_TYPE_OSK_STUB (phosh_osk_stub_get_type ())
-G_DECLARE_FINAL_TYPE (PhoshOskStub, phosh_osk_stub, PHOSH, OSK_STUB, GObject)
-G_DEFINE_TYPE (PhoshOskStub, phosh_osk_stub, G_TYPE_OBJECT)
+#define PHOSH_TYPE_OSK_STEVIA (phosh_osk_stevia_get_type ())
+G_DECLARE_FINAL_TYPE (PhoshOskStevia, phosh_osk_stevia, PHOSH, OSK_STEVIA, GObject)
+G_DEFINE_TYPE (PhoshOskStevia, phosh_osk_stevia, G_TYPE_OBJECT)
 
 
 PosDebugFlags _debug_flags;
@@ -86,7 +71,7 @@ PosDebugFlags _debug_flags;
 static void G_GNUC_NORETURN
 print_version (void)
 {
-  g_message ("OSK stub %s\n", PHOSH_OSK_STUB_VERSION);
+  g_message ("Stevia %s\n", PHOSH_OSK_STEVIA_VERSION);
   exit (0);
 }
 
@@ -214,7 +199,7 @@ set_surface_prop_surface_visible (GBinding     *binding,
                                   GValue       *to_value,
                                   gpointer      user_data)
 {
-  PhoshOskStub *self = PHOSH_OSK_STUB (user_data);
+  PhoshOskStevia *self = PHOSH_OSK_STEVIA (user_data);
   gboolean enabled, visible = g_value_get_boolean (from_value);
 
   if (_debug_flags & POS_DEBUG_FLAG_FORCE_SHOW) {
@@ -264,9 +249,9 @@ static void on_input_surface_gone (gpointer data, GObject *unused);
 static void on_has_dbus_name_changed (PosOskDbus *dbus, GParamSpec *pspec, gpointer unused);
 
 static void
-dispose_input_surface (PhoshOskStub *self)
+dispose_input_surface (PhoshOskStevia *self)
 {
-  g_assert (PHOSH_IS_OSK_STUB (self));
+  g_assert (PHOSH_IS_OSK_STEVIA (self));
   g_assert (POS_IS_INPUT_SURFACE (self->input_surface));
 
   /* Remove weak ref so input-surface doesn't get recreated */
@@ -274,58 +259,47 @@ dispose_input_surface (PhoshOskStub *self)
   gtk_widget_destroy (GTK_WIDGET (self->input_surface));
 }
 
-#define INPUT_SURFACE_HEIGHT 200
-
-static gboolean
-phosh_osk_stub_has_wl_protcols (PhoshOskStub *self)
-{
-  g_assert (PHOSH_IS_OSK_STUB (self));
-
-  return (self->foreign_toplevel_manager &&
-          self->input_method_manager &&
-          self->layer_shell &&
-          self->phoc_device_state &&
-          self->seat &&
-          self->virtual_keyboard_manager &&
-          self->wlr_data_control_manager);
-}
 
 
 static void
-create_input_surface (PhoshOskStub *self)
+create_input_surface (PhoshOskStevia *self)
 {
   g_autoptr (PosVirtualKeyboard) virtual_keyboard = NULL;
   g_autoptr (PosVkDriver) vk_driver = NULL;
   g_autoptr (PosInputMethod) im = NULL;
   g_autoptr (PosCompleterManager) completer_manager = NULL;
   g_autoptr (PosClipboardManager) clipboard_manager = NULL;
+  PosWayland *wayland = pos_wayland_get_default ();
   gboolean force_completion;
 
-  g_assert (PHOSH_IS_OSK_STUB (self));
-  g_assert (self->seat);
-  g_assert (self->virtual_keyboard_manager);
-  g_assert (self->input_method_manager);
-  g_assert (self->layer_shell);
+  g_assert (PHOSH_IS_OSK_STEVIA (self));
   g_assert (POS_IS_OSK_DBUS (self->osk_dbus));
 
-  virtual_keyboard = pos_virtual_keyboard_new (self->virtual_keyboard_manager, self->seat);
+  virtual_keyboard =
+    pos_virtual_keyboard_new (pos_wayland_get_zwp_virtual_keyboard_manager_v1 (wayland),
+                              pos_wayland_get_wl_seat (wayland));
   vk_driver = pos_vk_driver_new (virtual_keyboard);
   completer_manager = pos_completer_manager_new ();
-  clipboard_manager = pos_clipboard_manager_new (self->wlr_data_control_manager, self->seat);
+  clipboard_manager =
+    pos_clipboard_manager_new (pos_wayland_get_zwlr_data_control_manager_v1 (wayland),
+                               pos_wayland_get_wl_seat (wayland));
 
-  im = pos_input_method_new (self->input_method_manager, self->seat);
+  im =
+    pos_input_method_new (pos_wayland_get_zwp_input_method_manager_v2 (wayland),
+                          pos_wayland_get_wl_seat (wayland));
 
   force_completion = !!(_debug_flags & POS_DEBUG_FLAG_FORCE_COMPLETEION);
   self->input_surface = g_object_new (POS_TYPE_INPUT_SURFACE,
+                                      "min-height", POS_INPUT_SURFACE_DEFAULT_HEIGHT,
                                       /* layer-surface */
-                                      "layer-shell", self->layer_shell,
-                                      "height", INPUT_SURFACE_HEIGHT,
+                                      "layer-shell", pos_wayland_get_zwlr_layer_shell_v1 (wayland),
+                                      "height", POS_INPUT_SURFACE_DEFAULT_HEIGHT,
                                       "anchor", ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
                                       ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
                                       ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT,
                                       "layer", ZWLR_LAYER_SHELL_V1_LAYER_TOP,
                                       "kbd-interactivity", FALSE,
-                                      "exclusive-zone", INPUT_SURFACE_HEIGHT,
+                                      "exclusive-zone", POS_INPUT_SURFACE_DEFAULT_HEIGHT,
                                       "namespace", "osk",
                                       /* pos-input-surface */
                                       "input-method", im,
@@ -348,6 +322,16 @@ create_input_surface (PhoshOskStub *self)
                                NULL,
                                self,
                                NULL);
+  g_object_bind_property (self->size_manager,
+                          "height",
+                          self->input_surface,
+                          "min-height",
+                          G_BINDING_SYNC_CREATE);
+  g_object_bind_property (self->size_manager,
+                          "dead-zone",
+                          self->input_surface,
+                          "dead-zone",
+                          G_BINDING_SYNC_CREATE);
 
   g_signal_connect_object (self->hw_tracker, "notify::allow-active",
                            G_CALLBACK (on_hw_tracker_allow_active_changed),
@@ -373,9 +357,9 @@ create_input_surface (PhoshOskStub *self)
 static void
 on_input_surface_gone (gpointer data, GObject *unused)
 {
-  PhoshOskStub *self = PHOSH_OSK_STUB (data);
+  PhoshOskStevia *self = PHOSH_OSK_STEVIA (data);
 
-  g_assert (PHOSH_IS_OSK_STUB (self));
+  g_assert (PHOSH_IS_OSK_STEVIA (self));
 
   g_debug ("Input surface gone, recreating");
   create_input_surface (self);
@@ -385,7 +369,7 @@ on_input_surface_gone (gpointer data, GObject *unused)
 static void
 on_has_dbus_name_changed (PosOskDbus *dbus, GParamSpec *pspec, gpointer data)
 {
-  PhoshOskStub *self = PHOSH_OSK_STUB (data);
+  PhoshOskStevia *self = PHOSH_OSK_STEVIA (data);
   gboolean has_name;
 
   has_name = pos_osk_dbus_has_name (dbus);
@@ -395,7 +379,7 @@ on_has_dbus_name_changed (PosOskDbus *dbus, GParamSpec *pspec, gpointer data)
     dispose_input_surface (self);
     self->input_surface = NULL;
   } else if (self->input_surface == NULL) {
-    if (self && phosh_osk_stub_has_wl_protcols (self))
+    if (self && pos_wayland_has_wl_protcols (pos_wayland_get_default ()))
       create_input_surface (self);
     else
       g_debug ("Wayland globals not yet read");
@@ -404,86 +388,29 @@ on_has_dbus_name_changed (PosOskDbus *dbus, GParamSpec *pspec, gpointer data)
 
 
 static void
-registry_handle_global (void               *data,
-                        struct wl_registry *registry,
-                        uint32_t            name,
-                        const char         *interface,
-                        uint32_t            version)
+on_wayland_ready (PhoshOskStevia *self, PosWayland *wayland)
 {
-  PhoshOskStub *self = PHOSH_OSK_STUB (data);
+  g_assert (PHOSH_IS_OSK_STEVIA (self));
+  g_assert (POS_IS_WAYLAND (wayland));
+  g_assert (pos_wayland_has_wl_protcols (wayland));
 
-  g_assert (PHOSH_IS_OSK_STUB (self));
-
-  if (strcmp (interface, zwp_input_method_manager_v2_interface.name) == 0) {
-    self->input_method_manager = wl_registry_bind (registry, name,
-                                                   &zwp_input_method_manager_v2_interface, 1);
-  } else if (strcmp (interface, wl_seat_interface.name) == 0) {
-    self->seat = wl_registry_bind (registry, name, &wl_seat_interface, version);
-  } else if (!strcmp (interface, zwlr_layer_shell_v1_interface.name)) {
-    self->layer_shell = wl_registry_bind (registry, name, &zwlr_layer_shell_v1_interface, 1);
-  } else if (!strcmp (interface, zwlr_foreign_toplevel_manager_v1_interface.name)) {
-    self->foreign_toplevel_manager = wl_registry_bind (registry, name,
-                                                       &zwlr_foreign_toplevel_manager_v1_interface,
-                                                       1);
-    self->activation_filter = pos_activation_filter_new (self->foreign_toplevel_manager);
-  } else if (!strcmp (interface, zwp_virtual_keyboard_manager_v1_interface.name)) {
-    self->virtual_keyboard_manager = wl_registry_bind (registry, name,
-                                                       &zwp_virtual_keyboard_manager_v1_interface,
-                                                       1);
-  } else if (!strcmp (interface, zphoc_device_state_v1_interface.name)) {
-    self->phoc_device_state = wl_registry_bind (registry, name,
-                                                &zphoc_device_state_v1_interface,
-                                                MIN (2, version));
-    self->hw_tracker = pos_hw_tracker_new (self->phoc_device_state);
-  } else if (!strcmp (interface, zwlr_data_control_manager_v1_interface.name)) {
-    self->wlr_data_control_manager = wl_registry_bind (registry, name,
-                                                       &zwlr_data_control_manager_v1_interface, 1);
-  }
-
-  if (phosh_osk_stub_has_wl_protcols (self) && !self->input_surface) {
-    g_debug ("Found all wayland protocols. Creating listeners and surfaces.");
-    create_input_surface (self);
-  }
+  self->activation_filter =
+    pos_activation_filter_new (pos_wayland_get_zwlr_foreign_toplevel_manager_v1 (wayland));
+  self->hw_tracker =
+    pos_hw_tracker_new (pos_wayland_get_zphoc_device_state_v1 (wayland));
 }
-
-
-static void
-registry_handle_global_remove (void               *data,
-                               struct wl_registry *registry,
-                               uint32_t            name)
-{
-  g_warning ("Global %d removed but not handled", name);
-}
-
-
-static const struct wl_registry_listener registry_listener = {
-  registry_handle_global,
-  registry_handle_global_remove
-};
 
 
 /* TODO: this could happen in constructed */
 static gboolean
-phosh_osk_stub_setup_input_method (PhoshOskStub *self, PosOskDbus *osk_dbus)
+phosh_osk_stevia_setup_input_method (PhoshOskStevia *self, PosOskDbus *osk_dbus)
 {
-  GdkDisplay *gdk_display;
-
-  g_assert (PHOSH_IS_OSK_STUB (self));
+  g_assert (PHOSH_IS_OSK_STEVIA (self));
   g_assert (POS_IS_OSK_DBUS (osk_dbus));
 
   self->osk_dbus = g_object_ref (osk_dbus);
   g_signal_connect (osk_dbus, "notify::has-name", G_CALLBACK (on_has_dbus_name_changed), self);
 
-  gdk_set_allowed_backends ("wayland");
-  gdk_display = gdk_display_get_default ();
-  self->display = gdk_wayland_display_get_wl_display (gdk_display);
-  if (self->display == NULL) {
-    g_critical ("Failed to get display: %m\n");
-    return FALSE;
-  }
-
-  self->registry = wl_display_get_registry (self->display);
-  wl_registry_add_listener (self->registry, &registry_listener, self);
   return TRUE;
 }
 
@@ -516,7 +443,7 @@ parse_debug_env (void)
 static void
 pos_input_surface_finalize (GObject *object)
 {
-  PhoshOskStub *self = PHOSH_OSK_STUB (object);
+  PhoshOskStevia *self = PHOSH_OSK_STEVIA (object);
 
   g_clear_object (&self->osk_dbus);
   g_clear_object (&self->activation_filter);
@@ -528,13 +455,14 @@ pos_input_surface_finalize (GObject *object)
     dispose_input_surface (self);
 
   g_clear_object (&self->emoji_db);
+  g_clear_object (&self->size_manager);
 
-  G_OBJECT_CLASS (phosh_osk_stub_parent_class)->finalize (object);
+  G_OBJECT_CLASS (phosh_osk_stevia_parent_class)->finalize (object);
 }
 
 
 static void
-phosh_osk_stub_class_init (PhoshOskStubClass *klass)
+phosh_osk_stevia_class_init (PhoshOskSteviaClass *klass)
 {
   GObjectClass *object_class = G_OBJECT_CLASS (klass);
 
@@ -543,9 +471,11 @@ phosh_osk_stub_class_init (PhoshOskStubClass *klass)
 
 
 void
-phosh_osk_stub_init (PhoshOskStub *self)
+phosh_osk_stevia_init (PhoshOskStevia *self)
 {
-  gtk_icon_theme_add_resource_path (gtk_icon_theme_get_default (), "/mobi/phosh/osk-stub/icons");
+  PosWayland *wayland = pos_wayland_get_default ();
+
+  gtk_icon_theme_add_resource_path (gtk_icon_theme_get_default (), "/mobi/phosh/stevia/icons");
 
   self->loop = g_main_loop_new (NULL, FALSE);
   self->emoji_db = pos_emoji_db_get_default ();
@@ -554,11 +484,20 @@ phosh_osk_stub_init (PhoshOskStub *self)
   g_unix_signal_add (SIGINT, quit_cb, self->loop);
 
   self->session_proxy = pos_session_register (APP_ID, self->loop);
+  self->size_manager = pos_size_manager_new ();
+
+  g_signal_connect_object (wayland,
+                           "ready",
+                           G_CALLBACK (on_wayland_ready),
+                           self,
+                           G_CONNECT_SWAPPED);
+  if (pos_wayland_has_wl_protcols (wayland))
+    on_wayland_ready (self, wayland);
 }
 
 
 static void
-phosh_osk_stub_run (PhoshOskStub *self)
+phosh_osk_stevia_run (PhoshOskStevia *self)
 {
   g_main_loop_run (self->loop);
 }
@@ -569,10 +508,11 @@ main (int argc, char *argv[])
 {
   g_autoptr (GOptionContext) opt_context = NULL;
   g_autoptr (GError) err = NULL;
-  PhoshOskStub *osk_stub;
+  PhoshOskStevia *stevia;
   g_autoptr (PosOskDbus) osk_dbus = NULL;
   gboolean version = FALSE, replace = FALSE, allow_replace = FALSE;
   GBusNameOwnerFlags flags;
+  g_autoptr (PosWayland) wayland = NULL;
 
   const GOptionEntry options [] = {
     {"replace", 0, 0, G_OPTION_ARG_NONE, &replace,
@@ -584,34 +524,35 @@ main (int argc, char *argv[])
     { NULL, 0, 0, G_OPTION_ARG_NONE, NULL, NULL, NULL }
   };
 
-  opt_context = g_option_context_new ("- A OSK stub for phosh");
+  opt_context = g_option_context_new ("- A OSK for phosh");
   g_option_context_add_main_entries (opt_context, options, NULL);
   if (!g_option_context_parse (opt_context, &argc, &argv, &err)) {
     g_warning ("%s", err->message);
     return EXIT_FAILURE;
   }
 
-  if (version) {
+  if (version)
     print_version ();
-  }
 
   pos_init ();
   lfb_init (APP_ID, NULL);
   _debug_flags = parse_debug_env ();
   gtk_init (&argc, &argv);
+  gdk_set_allowed_backends ("wayland");
 
-  osk_stub = g_object_new (PHOSH_TYPE_OSK_STUB, NULL);
+  wayland = pos_wayland_get_default ();
+  stevia = g_object_new (PHOSH_TYPE_OSK_STEVIA, NULL);
 
   flags = (allow_replace ? G_BUS_NAME_OWNER_FLAGS_ALLOW_REPLACEMENT : 0) |
     (replace ? G_BUS_NAME_OWNER_FLAGS_REPLACE : 0);
   osk_dbus = pos_osk_dbus_new (flags);
 
-  if (!phosh_osk_stub_setup_input_method (osk_stub, osk_dbus))
+  if (!phosh_osk_stevia_setup_input_method (stevia, osk_dbus))
     return EXIT_FAILURE;
 
-  phosh_osk_stub_run (osk_stub);
+  phosh_osk_stevia_run (stevia);
 
-  g_clear_object (&osk_stub);
+  g_clear_object (&stevia);
   pos_uninit ();
 
   return EXIT_SUCCESS;

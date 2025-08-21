@@ -24,7 +24,7 @@ libpos_deps = [
 
 pos_resources = gnome.compile_resources(
   'pos-resources',
-  'phosh-osk-stub.gresources.xml',
+  'phosh-osk-stevia.gresources.xml',
   extra_args: '--manual-register',
   c_name: 'pos',
 )
@@ -73,16 +73,22 @@ libpos_sources = files(
   'pos-osk-key.h',
   'pos-osk-widget.c',
   'pos-osk-widget.h',
+  'pos-output.c',
+  'pos-output.h',
   'pos-settings-panel.c',
   'pos-settings-panel.h',
   'pos-shortcuts-bar.c',
   'pos-shortcuts-bar.h',
+  'pos-size-manager.c',
+  'pos-size-manager.h',
   'pos-style-manager.c',
   'pos-style-manager.h',
   'pos-virtual-keyboard.c',
   'pos-virtual-keyboard.h',
   'pos-vk-driver.c',
   'pos-vk-driver.h',
+  'pos-wayland.c',
+  'pos-wayland.h',
   'pos.h',
 )
 
@@ -125,8 +131,8 @@ libpos_dep = declare_dependency(
 )
 
 executable(
-  'phosh-osk-stub',
-  'phosh-osk-stub.c',
+  'phosh-osk-stevia',
+  'phosh-osk-stevia.c',
   include_directories: pos_includes,
   install: true,
   dependencies: libpos_dep,

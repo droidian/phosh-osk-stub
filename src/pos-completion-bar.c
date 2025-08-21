@@ -1,6 +1,7 @@
 /*
  * Copyright (C) 2022 Purism SPC
- *               2023-2025 The Phosh Developers
+ *               2023-2024 The Phosh Developers
+ *               2025 Phosh.mobi e.V.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
@@ -60,7 +61,7 @@ pos_completion_bar_class_init (PosCompletionBarClass *klass)
   g_type_ensure (POS_TYPE_COMPLETIONS_BOX);
 
   gtk_widget_class_set_template_from_resource (widget_class,
-                                               "/mobi/phosh/osk-stub/ui/completion-bar.ui");
+                                               "/mobi/phosh/stevia/ui/completion-bar.ui");
   gtk_widget_class_bind_template_child (widget_class, PosCompletionBar, completions_box);
   gtk_widget_class_bind_template_child (widget_class, PosCompletionBar, scrolled_window);
 

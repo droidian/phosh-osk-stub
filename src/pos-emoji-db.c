@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2025 The Phosh Developers
+ * Copyright (C) 2025 Phosh e.V.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
@@ -54,7 +54,7 @@ pos_emoji_db_init (PosEmojiDb *self)
   g_autoptr (GBytes) bytes = NULL;
   g_autoptr (GError) err = NULL;
 
-  bytes = g_resources_lookup_data ("/mobi/phosh/osk-stub/emoji/en.data", 0, &err);
+  bytes = g_resources_lookup_data ("/org/gtk/libgtk/emoji/en.data", 0, &err);
   if (!bytes) {
     g_critical ("Failed to load emoji data: %s", err->message);
   } else {
@@ -134,10 +134,10 @@ pos_emoji_db_match_by_name (PosEmojiDb *self, const char *match, guint max_match
 
         g_variant_get_child (codes, i, "u", &code);
         if (code)
-          p += g_unichar_to_utf8 (code, p);
+          p += g_unichar_to_utf8 (GINT32_FROM_LE (code), p);
       }
       p += g_unichar_to_utf8 (0xFE0F, p); /* U+FE0F is the Emoji variation selector */
-      p[0] = 0;
+      *p = '\0';
 
       g_strv_builder_add (builder, text);
       matches++;
