@@ -121,3 +121,13 @@ Description: API documentation for Phosh's OSK stub
   * Experimental input of Chinese and Japanese using uim
  .
  This package contains the development documentation.
+
+
+Package: phosh-osk-stub
+Architecture: any
+Depends:
+ phosh-osk-stevia,
+Description: On screen keyboard for Phosh - Transitional package
+ Transitional package for phosh-osk-stevia.
+ .
+ You can remove it.
